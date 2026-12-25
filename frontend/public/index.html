@@ -292,9 +292,9 @@
 <div class="panel active" id="panel-clarify">
   <div class="two-col">
     <div class="sec-card full-col" style="margin-bottom:14px">
-      <div class="sec-title">💬 意图梳理与茬点分流
+      <div class="sec-title">💬 意图梳理与静动态元素拆分
         <span style="font-size:10px;color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0">
-          · 填写关卡场景与茬点清单，AI 按「底图直出静态茬点 vs 后期局部重绘/Spine动态拆层锚点」重组 9:16 安全区结构化描述
+          · 填写关卡场景与待画元素，AI 按「静态底图元素 vs 后期局部重绘/Spine动态部件预留位」整理 9:16 安全区描述
         </span>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
@@ -311,11 +311,11 @@
           </select>
         </div>
         <div>
-          <label class="field-label">📌 底图直出静态茬点（随大场景一次生成）</label>
+          <label class="field-label">📌 静态底图元素（随大场景一次生成）</label>
           <input class="field-input" id="cl-static-clues" placeholder="例：左中红木戏台、右中古庙山门与铜锣大鼓、左下渗水黑木箱与花脸偶" />
         </div>
         <div>
-          <label class="field-label">🎬 后期重绘 / Spine动态拆层茬点（底图预留物理与受光锚点）</label>
+          <label class="field-label">🎬 后期重绘 / Spine动态部件（底图预留站位与受光区）</label>
           <input class="field-input" id="cl-dynamic-clues" placeholder="例：右上枯枝预留7挂偶净空、右下矮木箱预留画脸老班主坐席" />
         </div>
         <div>
@@ -356,8 +356,8 @@
           <input class="field-input" id="cl-lighting" placeholder="例：室内煤油灯暖光点光源 + 破顶冷月光双色温对比…" />
         </div>
         <div style="grid-column:1/-1">
-          <label class="field-label">🚫 不想要的元素（防穿模 / 防乱码汉字）</label>
-          <input class="field-input" id="cl-negative" placeholder="例：严禁将道具名直接印成汉字（如黄符）、严禁动态主体与背景瓦片穿模粘连…" />
+          <label class="field-label">🚫 不想要的元素（防粘连遮挡 / 防乱码汉字）</label>
+          <input class="field-input" id="cl-negative" placeholder="例：严禁将道具名直接印成汉字（如黄符）、严禁动态主体与背景瓦片粘连遮挡…" />
         </div>
         <div style="grid-column:1/-1">
           <label class="field-label">📝 补充说明（可选）</label>
