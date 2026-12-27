@@ -1,5 +1,4 @@
-// background.js — Service Worker
-// 注册右键菜单，处理图片 URL 转发到 content script
+// background.js — Service Worker (v2.0: Extension-side Blob fetch + X-Gemini-Key + Bilingual & Palette cache)
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
@@ -30,49 +29,86 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const imageUrl = info.srcUrl;
   if (!imageUrl) return;
 
-  // 存到 storage 供 popup 读取
-  const existing = await chrome.storage.local.get(["artnode_queue"]);
-  const queue = existing.artnode_queue || {};
-  queue[role] = { url: imageUrl, status: "pending", prompt: "", dim: "" };
+  const stored = await chrome.storage.local.get(["artnode_queue", "artnode_lang"]);
+  const queue = stored.artnode_queue || {};
+  const lang = stored.artnode_lang || "zh";
+
+  queue[role] = { url: imageUrl, status: "pending", prompt: "", zhPrompt: "", enPrompt: "", palette: [], dim: "" };
   await chrome.storage.local.set({ artnode_queue: queue });
 
-  // 通知 content script 显示浮窗
   try {
     await chrome.tabs.sendMessage(tab.id, {
       type: "artnode_ANALYZE",
       role,
       imageUrl,
+      lang,
     });
   } catch (e) {
-    // content script 不可用时 fallback：打开 popup
+    // content script unavailable on restricted pages
   }
 });
 
-// 监听来自 popup/content 的分析请求
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "artnode_DO_ANALYZE") {
     doAnalyze(msg.role, msg.imageUrl, msg.lang || "zh").then(sendResponse);
-    return true; // async
+    return true;
   }
 });
 
 async function doAnalyze(role, imageUrl, lang) {
-  const { serverUrl = "http://localhost:8765" } = await chrome.storage.local.get("serverUrl");
+  const { serverUrl = "http://localhost:8765", geminiKey = "" } = await chrome.storage.local.get([
+    "serverUrl",
+    "geminiKey",
+  ]);
+  const baseUrl = serverUrl.replace(/\/$/, "");
+  const headers = {};
+  if (geminiKey.trim()) headers["X-Gemini-Key"] = geminiKey.trim();
+
   try {
-    const fd = new FormData();
-    fd.append("image_url", imageUrl);
-    fd.append("role", role);
-    fd.append("lang", lang);
-    const resp = await fetch(`${serverUrl}/analyze-url`, { method: "POST", body: fd });
+    let resp = null;
+
+    // Prefer extension-side fetch to bypass hotlink blocks and avoid SSRF
+    try {
+      const imgResp = await fetch(imageUrl);
+      if (imgResp.ok) {
+        const blob = await imgResp.blob();
+        if (blob.type && blob.type.startsWith("image/")) {
+          const fd = new FormData();
+          fd.append("image", blob, "web_image.png");
+          fd.append("role", role);
+          fd.append("lang", lang);
+          resp = await fetch(`${baseUrl}/analyze`, { method: "POST", headers, body: fd });
+        }
+      }
+    } catch {
+      // Fallback to SSRF-protected /analyze-url
+    }
+
+    if (!resp) {
+      const fd = new FormData();
+      fd.append("image_url", imageUrl);
+      fd.append("role", role);
+      fd.append("lang", lang);
+      resp = await fetch(`${baseUrl}/analyze-url`, { method: "POST", headers, body: fd });
+    }
+
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({ detail: resp.statusText }));
       return { ok: false, error: err.detail || resp.statusText };
     }
+
     const data = await resp.json();
-    // 缓存结果
     const existing = await chrome.storage.local.get(["artnode_queue"]);
     const queue = existing.artnode_queue || {};
-    queue[role] = { url: imageUrl, status: "done", prompt: data.final_prompt, dim: data.dimension_text || "" };
+    queue[role] = {
+      url: imageUrl,
+      status: "done",
+      prompt: data.final_prompt || "",
+      zhPrompt: data.zh_prompt || data.final_prompt || "",
+      enPrompt: data.en_prompt || data.final_prompt || "",
+      palette: data.palette || [],
+      dim: data.dimension_text || "",
+    };
     await chrome.storage.local.set({ artnode_queue: queue });
     return { ok: true, ...data };
   } catch (e) {

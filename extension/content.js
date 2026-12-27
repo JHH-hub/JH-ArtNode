@@ -1,143 +1,244 @@
-// content.js — 注入到每个页面，显示分析浮窗
+// content.js — Shadow DOM isolated floating analyzer (XSS-safe DOM APIs, bilingual toggle, palette bar)
 
 (function () {
   if (window.__artnode_injected) return;
   window.__artnode_injected = true;
 
-  let panel = null;
+  let hostEl = null;
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg.type === "artnode_ANALYZE") {
-      showPanel(msg.role, msg.imageUrl);
+      showPanel(msg.role, msg.imageUrl, msg.lang || "zh");
     }
   });
 
-  function showPanel(role, imageUrl) {
-    if (panel) panel.remove();
+  function buildMergeText(cp, sp, lang) {
+    const cleanC = (cp || "").replace(/[。.]+$/, "").trim();
+    const cleanS = (sp || "").replace(/[。.]+$/, "").trim();
+    if (lang === "en") {
+      return `${cleanC}, rendered in the following style: ${cleanS}. Preserve the original composition, subject identity, camera angle and spatial layout from the content reference. Apply only the art style, color, lighting and texture from the style reference. Do not change what objects appear in the image — only how they look.`;
+    }
+    return `${cleanC}，呈现为以下风格：${cleanS}。保留参考原图的构图、主体身份、相机角度与空间布局；仅应用参考风格图的美术风格、配色、光影与质感。不要改变画面中出现的物体——只改变它们的呈现方式。`;
+  }
 
-    panel = document.createElement("div");
-    panel.id = "__artnode_panel";
-    panel.style.cssText = `
-      position: fixed; bottom: 24px; right: 24px; z-index: 2147483647;
-      width: 340px; background: #1a1a1f; border: 1px solid #2e2e38;
-      border-radius: 14px; padding: 16px; font-family: 'Inter','PingFang SC',sans-serif;
-      color: #e8e8f0; box-shadow: 0 8px 40px rgba(0,0,0,.6);
-      animation: artnode-slide-in .25s ease;
-    `;
+  function showPanel(role, imageUrl, initLang) {
+    if (hostEl) hostEl.remove();
 
-    const style = document.createElement("style");
-    style.textContent = `
-      @keyframes artnode-slide-in {
-        from { opacity:0; transform: translateY(20px); }
-        to   { opacity:1; transform: translateY(0); }
+    hostEl = document.createElement("div");
+    hostEl.id = "__artnode_host";
+    hostEl.style.cssText = "position:fixed;bottom:24px;right:24px;z-index:2147483647;";
+
+    const shadow = hostEl.attachShadow({ mode: "open" });
+
+    const styleEl = document.createElement("style");
+    styleEl.textContent = `
+      @keyframes slideIn { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:translateY(0); } }
+      .panel {
+        width: 350px; background: #16171f; border: 1px solid #2c2f40; border-radius: 14px;
+        padding: 15px; font-family: 'Inter','PingFang SC',sans-serif; color: #ececf4;
+        box-shadow: 0 10px 42px rgba(0,0,0,.65); animation: slideIn .22s ease; box-sizing: border-box;
       }
-      #__artnode_panel button {
-        border: none; border-radius: 7px; padding: 7px 14px;
-        cursor: pointer; font-size: 12px; font-weight: 600; transition: opacity .15s;
+      .hdr { display:flex; align-items:center; gap:8px; margin-bottom:10px; font-size:13px; }
+      .hdr-title { font-weight:700; }
+      .close-btn {
+        margin-left:auto; background:transparent; border:none; color:#7c809e;
+        font-size:15px; cursor:pointer; padding:2px 6px; border-radius:5px;
       }
-      #__artnode_panel button:hover { opacity: .85; }
+      .close-btn:hover { color:#ececf4; }
+      .lang-btn {
+        background:#262836; color:#ececf4; border:1px solid #2c2f40;
+        border-radius:5px; font-size:10px; padding:2px 7px; cursor:pointer; font-weight:600;
+      }
+      .thumb { max-width:100%; max-height:115px; border-radius:8px; object-fit:contain; display:block; margin-bottom:8px; }
+      .status { font-size:12px; color:#7c809e; margin-bottom:8px; }
+      .palette-bar { display:flex; height:14px; border-radius:4px; overflow:hidden; margin:6px 0 8px; border:1px solid #2c2f40; }
+      .palette-swatch { cursor:pointer; }
+      .prompt-box {
+        font-size:12.5px; line-height:1.6; margin-bottom:10px; white-space:pre-wrap;
+        word-break:break-word; max-height:130px; overflow-y:auto; background:#1e202b;
+        padding:8px 10px; border-radius:8px; border:1px solid #2c2f40;
+      }
+      .btn-row { display:flex; gap:6px; flex-wrap:wrap; }
+      .btn {
+        border:none; border-radius:7px; padding:6px 11px; cursor:pointer;
+        font-size:11.5px; font-weight:600; transition:opacity .15s;
+      }
+      .btn:hover { opacity:.86; }
+      .merged-box {
+        margin-top:10px; font-size:12px; line-height:1.55; white-space:pre-wrap;
+        word-break:break-word; color:#a78bfa; background:#1e202b; padding:8px 10px;
+        border-radius:8px; border:1px solid #2c2f40; max-height:110px; overflow-y:auto;
+      }
     `;
-    document.head.appendChild(style);
+    shadow.appendChild(styleEl);
 
-    const roleName = role === "content" ? "内容图 CONTENT" : "风格图 STYLE";
-    const roleColor = role === "content" ? "#60a5fa" : "#c084fc";
+    const panel = document.createElement("div");
+    panel.className = "panel";
 
-    panel.innerHTML = `
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
-        <span style="font-size:16px">${role === "content" ? "📷" : "🎨"}</span>
-        <strong style="font-size:13px">正在分析 <span style="color:${roleColor}">${roleName}</span></strong>
-        <button id="__artnode_close" style="margin-left:auto;background:transparent;color:#7878a0;font-size:16px;padding:2px 6px">✕</button>
-      </div>
-      <div id="__artnode_thumb" style="margin-bottom:10px">
-        <img src="${imageUrl}" style="max-width:100%;max-height:120px;border-radius:8px;object-fit:contain" />
-      </div>
-      <div id="__artnode_status" style="font-size:12px;color:#7878a0;margin-bottom:10px">
-        ⏳ 正在请求分析…
-      </div>
-      <div id="__artnode_result" style="display:none">
-        <div style="font-size:11px;color:#7878a0;margin-bottom:4px">提炼 Prompt</div>
-        <div id="__artnode_prompt" style="font-size:13px;line-height:1.6;margin-bottom:10px;white-space:pre-wrap;word-break:break-all"></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button id="__artnode_copy" style="background:#7c6ef5;color:#fff">📋 复制</button>
-          <button id="__artnode_set_content" style="background:#1d3a5f;color:#60a5fa">设为内容图</button>
-          <button id="__artnode_set_style" style="background:#2d1a47;color:#c084fc">设为风格图</button>
-          <button id="__artnode_merge" style="background:#166534;color:#4ade80">⚡ 合并</button>
-        </div>
-      </div>
-      <div id="__artnode_merge_result" style="display:none;margin-top:10px">
-        <div style="font-size:11px;color:#7878a0;margin-bottom:4px">合并提示词</div>
-        <div id="__artnode_merged_text" style="font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-all;color:#a78bfa"></div>
-        <button id="__artnode_copy_merged" style="margin-top:8px;background:#7c6ef5;color:#fff">📋 复制合并提示词</button>
-      </div>
-    `;
-    document.body.appendChild(panel);
+    // Header
+    const hdr = document.createElement("div");
+    hdr.className = "hdr";
+    const iconSpan = document.createElement("span");
+    iconSpan.textContent = role === "content" ? "📷" : "🎨";
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "hdr-title";
+    titleSpan.textContent = role === "content" ? "内容图 CONTENT" : "风格图 STYLE";
+    titleSpan.style.color = role === "content" ? "#60a5fa" : "#c084fc";
 
-    panel.querySelector("#__artnode_close").onclick = () => panel.remove();
+    let curLang = initLang === "en" ? "en" : "zh";
+    const langToggle = document.createElement("button");
+    langToggle.className = "lang-btn";
+    langToggle.textContent = curLang.toUpperCase();
 
-    // 触发分析
+    const closeBtn = document.createElement("button");
+    closeBtn.className = "close-btn";
+    closeBtn.textContent = "✕";
+    closeBtn.onclick = () => hostEl.remove();
+
+    hdr.append(iconSpan, titleSpan, langToggle, closeBtn);
+
+    // Safe image preview via DOM property
+    const imgEl = document.createElement("img");
+    imgEl.className = "thumb";
+    imgEl.src = imageUrl;
+    imgEl.alt = "preview";
+
+    const statusEl = document.createElement("div");
+    statusEl.className = "status";
+    statusEl.textContent = "⏳ 正在分析…";
+
+    const paletteEl = document.createElement("div");
+    const resultWrap = document.createElement("div");
+    resultWrap.style.display = "none";
+
+    const promptBox = document.createElement("div");
+    promptBox.className = "prompt-box";
+
+    const btnRow = document.createElement("div");
+    btnRow.className = "btn-row";
+
+    const copyBtn = mkBtn("📋 复制", "#7c6ef5", "#fff");
+    const setCBtn = mkBtn("设为内容", "#1d3a5f", "#60a5fa");
+    const setSBtn = mkBtn("设为风格", "#2d1a47", "#c084fc");
+    const mergeBtn = mkBtn("⚡ 合并", "#166534", "#4ade80");
+    btnRow.append(copyBtn, setCBtn, setSBtn, mergeBtn);
+
+    const mergeWrap = document.createElement("div");
+    mergeWrap.style.display = "none";
+    const mergedBox = document.createElement("div");
+    mergedBox.className = "merged-box";
+    const copyMergedBtn = mkBtn("📋 复制合并词", "#7c6ef5", "#fff");
+    copyMergedBtn.style.marginTop = "6px";
+    mergeWrap.append(mergedBox, copyMergedBtn);
+
+    resultWrap.append(promptBox, btnRow, mergeWrap);
+    panel.append(hdr, imgEl, statusEl, paletteEl, resultWrap);
+    shadow.appendChild(panel);
+    document.body.appendChild(hostEl);
+
+    let resultData = { zhPrompt: "", enPrompt: "", palette: [] };
+
+    function renderActivePrompt() {
+      const p = curLang === "zh" ? resultData.zhPrompt : resultData.enPrompt;
+      promptBox.textContent = p || "（未提取到 prompt）";
+      langToggle.textContent = curLang.toUpperCase();
+    }
+
+    langToggle.onclick = () => {
+      curLang = curLang === "zh" ? "en" : "zh";
+      renderActivePrompt();
+    };
+
+    copyBtn.onclick = async () => {
+      const txt = curLang === "zh" ? resultData.zhPrompt : resultData.enPrompt;
+      await navigator.clipboard.writeText(txt || "");
+      showTip(copyBtn, "已复制!");
+    };
+
+    const saveAsRole = async (targetRole, btn) => {
+      const res = await chrome.storage.local.get(["artnode_queue"]);
+      const q = res.artnode_queue || {};
+      q[targetRole] = {
+        url: imageUrl,
+        status: "done",
+        prompt: curLang === "zh" ? resultData.zhPrompt : resultData.enPrompt,
+        zhPrompt: resultData.zhPrompt,
+        enPrompt: resultData.enPrompt,
+        palette: resultData.palette,
+        dim: "",
+      };
+      await chrome.storage.local.set({ artnode_queue: q });
+      showTip(btn, "已设置!");
+    };
+
+    setCBtn.onclick = () => saveAsRole("content", setCBtn);
+    setSBtn.onclick = () => saveAsRole("style", setSBtn);
+
+    mergeBtn.onclick = async () => {
+      const res = await chrome.storage.local.get(["artnode_queue"]);
+      const q = res.artnode_queue || {};
+      const cp = curLang === "zh" ? (q.content?.zhPrompt || q.content?.prompt) : (q.content?.enPrompt || q.content?.prompt);
+      const sp = curLang === "zh" ? (q.style?.zhPrompt || q.style?.prompt) : (q.style?.enPrompt || q.style?.prompt);
+      if (!cp || !sp) {
+        showTip(mergeBtn, "需先设两图!");
+        return;
+      }
+      mergedBox.textContent = buildMergeText(cp, sp, curLang);
+      mergeWrap.style.display = "block";
+    };
+
+    copyMergedBtn.onclick = async () => {
+      await navigator.clipboard.writeText(mergedBox.textContent || "");
+      showTip(copyMergedBtn, "已复制!");
+    };
+
     chrome.runtime.sendMessage(
-      { type: "artnode_DO_ANALYZE", role, imageUrl, lang: "zh" },
-      (result) => {
-        const statusEl = panel.querySelector("#__artnode_status");
-        const resultEl = panel.querySelector("#__artnode_result");
-        if (!result || !result.ok) {
-          statusEl.textContent = "❌ 分析失败: " + (result?.error || "未知错误");
+      { type: "artnode_DO_ANALYZE", role, imageUrl, lang: curLang },
+      (res) => {
+        if (!res || !res.ok) {
+          statusEl.textContent = "❌ 分析失败: " + (res?.error || "未知错误");
           statusEl.style.color = "#f87171";
           return;
         }
         statusEl.textContent = "✅ 分析完成";
         statusEl.style.color = "#4ade80";
-        panel.querySelector("#__artnode_prompt").textContent = result.final_prompt || "（未提取到 prompt）";
-        resultEl.style.display = "block";
+        resultData = {
+          zhPrompt: res.zh_prompt || res.final_prompt || "",
+          enPrompt: res.en_prompt || res.final_prompt || "",
+          palette: res.palette || [],
+        };
 
-        // 存当前 prompt
-        panel.__currentRole = role;
-        panel.__currentPrompt = result.final_prompt;
+        if (resultData.palette.length) {
+          paletteEl.className = "palette-bar";
+          resultData.palette.forEach((c) => {
+            const sw = document.createElement("div");
+            sw.className = "palette-swatch";
+            sw.style.background = c.hex;
+            sw.style.flex = String(Math.max(4, Math.round((c.ratio || 0.1) * 100)));
+            sw.title = `${c.hex} - 点击复制`;
+            sw.onclick = () => navigator.clipboard.writeText(c.hex);
+            paletteEl.appendChild(sw);
+          });
+        }
+
+        renderActivePrompt();
+        resultWrap.style.display = "block";
       }
     );
+  }
 
-    // 按钮事件
-    panel.addEventListener("click", async (e) => {
-      const btn = e.target;
-      if (btn.id === "__artnode_copy") {
-        await navigator.clipboard.writeText(panel.__currentPrompt || "");
-        showTip(btn, "已复制!");
-      }
-      if (btn.id === "__artnode_set_content" || btn.id === "__artnode_set_style") {
-        const r = btn.id === "__artnode_set_content" ? "content" : "style";
-        const q = await getQueue();
-        q[r] = { url: imageUrl, status: "done", prompt: panel.__currentPrompt || "", dim: "" };
-        await chrome.storage.local.set({ artnode_queue: q });
-        showTip(btn, "已设置");
-      }
-      if (btn.id === "__artnode_merge") {
-        const q = await getQueue();
-        const cp = q["content"]?.prompt || "";
-        const sp = q["style"]?.prompt || "";
-        if (!cp || !sp) {
-          showTip(btn, "需先设置两图!");
-          return;
-        }
-        const merged = `${cp.replace(/[。.]+$/, "")}，呈现为以下风格：${sp.replace(/[。.]+$/, "")}。保留参考原图的构图、主体身份、相机角度与空间布局；仅应用参考风格图的美术风格、配色、光影与质感。不要改变画面中出现的物体——只改变它们的呈现方式。`;
-        panel.querySelector("#__artnode_merged_text").textContent = merged;
-        panel.querySelector("#__artnode_merge_result").style.display = "block";
-        panel.__mergedPrompt = merged;
-      }
-      if (btn.id === "__artnode_copy_merged") {
-        await navigator.clipboard.writeText(panel.__mergedPrompt || "");
-        showTip(btn, "已复制!");
-      }
-    });
+  function mkBtn(label, bg, color) {
+    const b = document.createElement("button");
+    b.className = "btn";
+    b.textContent = label;
+    b.style.background = bg;
+    b.style.color = color;
+    return b;
   }
 
   function showTip(btn, msg) {
     const orig = btn.textContent;
     btn.textContent = msg;
-    setTimeout(() => (btn.textContent = orig), 1500);
-  }
-
-  async function getQueue() {
-    const res = await chrome.storage.local.get(["artnode_queue"]);
-    return res.artnode_queue || {};
+    setTimeout(() => (btn.textContent = orig), 1400);
   }
 })();
